@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Shell from '../../../../components/Shell';
+import { useRecargarAlVolver } from '../../../../lib/recargarAlVolver';
 
 export default function EditarTraspasoPage() {
   const params = useParams();
@@ -77,6 +78,8 @@ export default function EditarTraspasoPage() {
     cargar();
     cargarProductos();
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dic 2026: si se crea un producto en otra pestaña, aparece al volver aquí.
+  useRecargarAlVolver(cargarProductos);
 
   function actualizarCantidad(productoId, cantidad) {
     setLineas((prev) => prev.map((l) => (l.producto_id === productoId ? { ...l, cantidad: Number(cantidad) || 0 } : l)));

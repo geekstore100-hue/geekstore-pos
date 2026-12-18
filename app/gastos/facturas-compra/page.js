@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Shell from '../../../components/Shell';
+import { useRecargarAlVolver } from '../../../lib/recargarAlVolver';
 import { descargarExcelEtiquetas } from '../../../lib/etiquetasOpenLabel';
 import { achicarFoto, dataUrlABlob, fotosAPdf, cabeEnUnaSubida } from '../../../lib/manifiestoFotos';
 import { subirManifiesto, abrirManifiesto, MAXIMO_MB } from '../../../lib/manifiestoPartes';
@@ -118,6 +119,8 @@ export default function FacturasCompraPage() {
     const data = await res.json();
     if (data.ok) setProductosTodos(data.productos);
   }
+  // Dic 2026: si se crea un producto en otra pestaña, aparece al volver aquí.
+  useRecargarAlVolver(cargarProductos);
 
   // Desde la ficha de un producto (pestaña "Facturas de compra") se llega
   // con ?ver=<id>: abre de una el detalle de esa factura.

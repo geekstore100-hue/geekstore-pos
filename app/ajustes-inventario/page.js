@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Shell from '../../components/Shell';
 import { descargarExcelEtiquetas } from '../../lib/etiquetasOpenLabel';
+import { useRecargarAlVolver } from '../../lib/recargarAlVolver';
 
 let contadorKey = 0;
 function nuevaLinea() {
@@ -162,6 +163,28 @@ export default function AjustesInventarioPage() {
     if (dAjustes.ok) setAjustesRecientes(dAjustes.ajustes);
   }
 
+  // Dic 2026: un producto creado en otra pestaña no aparecía en el buscador
+  // hasta recargar la página (y se perdía el ajuste sin guardar). Ahora la
+  // lista de productos se vuelve a pedir al regresar a esta pestaña, y
+  // también cuando una búsqueda no encuentra nada. Lo escrito en el ajuste
+  // no se toca.
+  const pidiendoProductos = useRef(false);
+  const ultimaBusquedaVacia = useRef(0);
+  async function refrescarProductos() {
+    if (pidiendoProductos.current) return;
+    pidiendoProductos.current = true;
+    try {
+      const r = await fetch('/api/productos', { cache: 'no-store' });
+      const d = await r.json();
+      if (d.ok) setProductos(d.productos.filter((p) => p.activo));
+    } catch {
+      /* se queda con la lista que tenía */
+    } finally {
+      pidiendoProductos.current = false;
+    }
+  }
+  useRecargarAlVolver(refrescarProductos);
+
   function stockDistribuidorDe(fila) {
     if (!fila.producto_id) return null;
     return stockDistribuidorPorProducto[fila.producto_id] ?? 0;
@@ -224,7 +247,14 @@ export default function AjustesInventarioPage() {
   function resultadosPara(texto) {
     const q = texto.trim().toLowerCase();
     if (!q) return productos.slice(0, 8);
-    return productos.filter((p) => p.referencia.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q)).slice(0, 8);
+    const encontrados = productos.filter((p) => p.referencia.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q)).slice(0, 8);
+    // Sin resultados: puede ser un producto recién creado. Se pide la lista
+    // otra vez (máximo cada 4 segundos) y la búsqueda se actualiza sola.
+    if (!encontrados.length && q.length >= 3 && Date.now() - ultimaBusquedaVacia.current > 4000) {
+      ultimaBusquedaVacia.current = Date.now();
+      setTimeout(refrescarProductos, 0);
+    }
+    return encontrados;
   }
 
   function seleccionarProducto(key, producto) {
