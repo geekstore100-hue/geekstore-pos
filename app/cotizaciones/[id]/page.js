@@ -53,6 +53,28 @@ function lineaDesdeProducto(p) {
   };
 }
 
+// Dic 2026: línea de un computador del catálogo de la tienda (Compuoriente
+// y Technology Store). Guarda la foto, la ficha y las características para
+// el PDF; las mejoras de RAM/disco se escogen al agregarlo.
+function lineaDesdePc(e) {
+  return {
+    clave: `pc-${e.ref}-${Math.random().toString(36).slice(2, 7)}`,
+    producto_id: null,
+    referencia: e.ref,
+    nombre: e.nombre,
+    imagen_key: null,
+    cantidad: 1,
+    precio_unitario: Math.round(Number(e.precio) || 0),
+    descuento_pct: 0,
+    grupo: '',
+    pc: { foto: e.foto || null, url: e.url || null, caracteristicas: e.caracteristicas || '' },
+    // Solo mientras se arma la cotización (no se guarda):
+    pcBase: { nombre: e.nombre, precio: Math.round(Number(e.precio) || 0), mejoras: e.mejoras || { ram: [], ssd: [] }, ram: '', ssd: '' },
+  };
+}
+
+const fotoPc = (ruta) => (ruta ? `/api/computadores/foto?ruta=${encodeURIComponent(ruta)}` : null);
+
 function totalLinea(l) {
   const bruto = (Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0);
   return Math.round(bruto * (1 - Math.min(100, Math.max(0, Number(l.descuento_pct) || 0)) / 100));
@@ -80,6 +102,12 @@ export default function EditarCotizacionPage() {
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
   const buscadorRef = useRef(null);
+  // Dic 2026: computadores del catálogo de la tienda y medios de pago.
+  const [pcs, setPcs] = useState(null); // null = sin cargar
+  const [errorPcs, setErrorPcs] = useState('');
+  const [busquedaPc, setBusquedaPc] = useState('');
+  const [mediosPago, setMediosPago] = useState('');
+  const [mensajeMedios, setMensajeMedios] = useState('');
 
   useEffect(() => {
     if (esNueva) setNotaTotal(notaTotalGuardada());
@@ -95,7 +123,81 @@ export default function EditarCotizacionPage() {
       .then((r) => r.json())
       .then((d) => d.ok && setEmpresa(d))
       .catch(() => {});
+    if (esNueva) {
+      fetch('/api/configuracion/medios-pago')
+        .then((r) => r.json())
+        .then((d) => d.ok && setMediosPago(d.texto || ''))
+        .catch(() => {});
+    }
   }, []);
+
+  function cargarPcs() {
+    if (pcs !== null) return;
+    setPcs([]);
+    setErrorPcs('');
+    fetch('/api/computadores')
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.ok) throw new Error(d.error || 'No se pudo cargar');
+        setPcs(d.equipos || []);
+      })
+      .catch((e) => {
+        setErrorPcs(e.message);
+        setPcs(null);
+      });
+  }
+
+  const resultadosPc = useMemo(() => {
+    const q = normalizar(busquedaPc);
+    if (q.length < 2 || !pcs) return [];
+    const palabras = q.split(' ').filter(Boolean);
+    return pcs
+      .filter((e) => {
+        const t = normalizar(`${e.nombre} ${e.ref} ${e.tipo} ${e.caracteristicas}`);
+        return palabras.every((w) => t.includes(w));
+      })
+      .slice(0, 12);
+  }, [busquedaPc, pcs]);
+
+  function agregarPc(e) {
+    setLineas((ls) => [...ls, lineaDesdePc(e)]);
+    setBusquedaPc('');
+    marcar();
+  }
+
+  // Mejora de RAM o disco de un computador: cambia el precio y el nombre.
+  function cambiarMejoraPc(clave, tipo, key) {
+    setLineas((ls) =>
+      ls.map((l) => {
+        if (l.clave !== clave || !l.pcBase) return l;
+        const b = { ...l.pcBase, [tipo]: key };
+        const ram = b.mejoras.ram.find((o) => o.key === b.ram);
+        const ssd = b.mejoras.ssd.find((o) => o.key === b.ssd);
+        const extras = [ram ? `RAM ${ram.label}` : null, ssd ? `disco ${ssd.label}` : null].filter(Boolean);
+        return {
+          ...l,
+          pcBase: b,
+          precio_unitario: b.precio + (ram?.precio || 0) + (ssd?.precio || 0),
+          nombre: extras.length ? `${b.nombre} (con mejora: ${extras.join(' y ')})` : b.nombre,
+        };
+      })
+    );
+    marcar();
+  }
+
+  async function guardarMediosPredeterminados() {
+    setMensajeMedios('');
+    try {
+      const r = await fetch('/api/configuracion/medios-pago', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texto: mediosPago }),
+      }).then((x) => x.json());
+      setMensajeMedios(r.ok ? '✓ Guardado: saldrá en las cotizaciones nuevas.' : r.error || 'No se pudo guardar');
+    } catch {
+      setMensajeMedios('No se pudo guardar');
+    }
+  }
 
   useEffect(() => {
     if (esNueva) return;
@@ -123,6 +225,7 @@ export default function EditarCotizacionPage() {
     setValidez(c.validez_dias || 8);
     setNotas(c.notas || '');
     setNotaTotal(c.nota_total == null ? NOTA_TOTAL_POR_DEFECTO : c.nota_total);
+    setMediosPago(c.medios_pago || '');
     setLineas((c.items || []).map((it, i) => ({ ...it, clave: `g${i}-${it.producto_id || 'libre'}` })));
     setCambios(false);
   }
@@ -221,7 +324,8 @@ export default function EditarCotizacionPage() {
         validez_dias: Number(validez) || 8,
         notas,
         nota_total: notaTotal,
-        items: lineas.map(({ producto_id, referencia, nombre, cantidad, precio_unitario, descuento_pct, grupo }) => ({
+        medios_pago: mediosPago,
+        items: lineas.map(({ producto_id, referencia, nombre, cantidad, precio_unitario, descuento_pct, grupo, pc }) => ({
           producto_id,
           referencia,
           nombre,
@@ -229,6 +333,7 @@ export default function EditarCotizacionPage() {
           precio_unitario: Number(precio_unitario),
           descuento_pct: Number(descuento_pct) || 0,
           grupo: grupo || '',
+          ...(pc ? { pc } : {}),
         })),
       };
       const res = await fetch(esNueva || !guardada ? '/api/cotizaciones' : `/api/cotizaciones/${guardada.id}`, {
@@ -347,6 +452,49 @@ export default function EditarCotizacionPage() {
                 + Agregar línea libre (servicio, envío, algo que no está en el POS)
               </button>
 
+              {/* Dic 2026: computadores de Compuoriente y Technology Store (los de geekstore.com.co/computadores). */}
+              <div style={{ position: 'relative', marginTop: '14px' }}>
+                <label style={s.etiqueta}>
+                  🖥️ Computadores (catálogo de la página: Compuoriente y Technology Store)
+                  <input
+                    value={busquedaPc}
+                    onFocus={cargarPcs}
+                    onChange={(e) => {
+                      cargarPcs();
+                      setBusquedaPc(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && resultadosPc[0]) {
+                        e.preventDefault();
+                        agregarPc(resultadosPc[0]);
+                      }
+                    }}
+                    placeholder="Buscar computador: referencia, modelo, procesador, “rtx 5060”…"
+                    style={s.input}
+                  />
+                </label>
+                {errorPcs ? <div style={{ fontSize: '12px', color: '#c0392b', marginTop: '4px' }}>{errorPcs}</div> : null}
+                {pcs !== null && pcs.length === 0 && busquedaPc.trim().length >= 2 && !errorPcs ? (
+                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>Cargando computadores…</div>
+                ) : null}
+                {resultadosPc.length > 0 && (
+                  <div style={s.resultados}>
+                    {resultadosPc.map((e) => (
+                      <button key={e.ref} type="button" onClick={() => agregarPc(e)} style={s.resultado}>
+                        {e.foto ? <img src={fotoPc(e.foto)} alt="" style={{ ...s.mini, objectFit: 'contain', background: '#fff' }} /> : <span style={s.mini} />}
+                        <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                          <span style={{ display: 'block', fontSize: '14px', fontWeight: 600 }}>{e.nombre}</span>
+                          <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                            Ref. {e.ref} · {e.tipo} · Bajo pedido
+                          </span>
+                        </span>
+                        <strong style={{ fontSize: '14px' }}>{pesos(e.precio)}</strong>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {lineas.length === 0 ? (
                 <p style={{ color: 'var(--text-secondary)', fontSize: '14px', margin: '16px 0 0' }}>
                   Busca un producto arriba y tócalo para agregarlo (Enter agrega el primero).
@@ -373,7 +521,13 @@ export default function EditarCotizacionPage() {
                           </div>
                         ) : null}
                         <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                          {l.imagen_key ? <img src={`/api/imagenes/${l.imagen_key}`} alt="" style={s.foto} /> : <span style={{ ...s.foto, display: 'grid', placeItems: 'center', color: 'var(--text-secondary)', fontSize: '11px' }}>{l.producto_id ? '' : 'Libre'}</span>}
+                          {l.imagen_key ? (
+                            <img src={`/api/imagenes/${l.imagen_key}`} alt="" style={s.foto} />
+                          ) : l.pc?.foto ? (
+                            <img src={fotoPc(l.pc.foto)} alt="" style={{ ...s.foto, objectFit: 'contain', background: '#fff' }} />
+                          ) : (
+                            <span style={{ ...s.foto, display: 'grid', placeItems: 'center', color: 'var(--text-secondary)', fontSize: '11px' }}>{l.producto_id ? '' : l.pc ? 'PC' : 'Libre'}</span>
+                          )}
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <input
                               value={l.nombre}
@@ -383,7 +537,7 @@ export default function EditarCotizacionPage() {
                               aria-label="Nombre en la cotización"
                             />
                             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '3px' }}>
-                              {l.producto_id ? `Ref. ${l.referencia}` : 'Línea libre'}
+                              {l.producto_id ? `Ref. ${l.referencia}` : l.pc ? `Computador del catálogo · Ref. ${l.referencia} · bajo pedido` : 'Línea libre'}
                               {prod && prod.es_inventariable !== false ? ` · Stock ${Number(prod.stock) || 0}` : ''}
                               {sinStock && <span style={{ color: '#c0392b', fontWeight: 600 }}> · No alcanza el stock</span>}
                             </div>
@@ -394,6 +548,32 @@ export default function EditarCotizacionPage() {
                           </div>
                           <button type="button" onClick={() => quitarLinea(l.clave)} style={{ ...s.btnMini, color: '#c0392b' }} aria-label="Quitar">✕</button>
                         </div>
+                        {l.pcBase && (l.pcBase.mejoras.ram.length > 0 || l.pcBase.mejoras.ssd.length > 0) ? (
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                            {l.pcBase.mejoras.ram.length > 0 ? (
+                              <label style={{ ...s.etiqueta, flex: '1 1 180px' }}>
+                                Memoria RAM
+                                <select value={l.pcBase.ram} onChange={(e) => cambiarMejoraPc(l.clave, 'ram', e.target.value)} style={s.input}>
+                                  <option value="">La que trae (incluida)</option>
+                                  {l.pcBase.mejoras.ram.map((o) => (
+                                    <option key={o.key} value={o.key}>Subir a {o.label} (+{pesos(o.precio)})</option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : null}
+                            {l.pcBase.mejoras.ssd.length > 0 ? (
+                              <label style={{ ...s.etiqueta, flex: '1 1 180px' }}>
+                                Disco
+                                <select value={l.pcBase.ssd} onChange={(e) => cambiarMejoraPc(l.clave, 'ssd', e.target.value)} style={s.input}>
+                                  <option value="">El que trae (incluido)</option>
+                                  {l.pcBase.mejoras.ssd.map((o) => (
+                                    <option key={o.key} value={o.key}>Subir a {o.label} (+{pesos(o.precio)})</option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : null}
+                          </div>
+                        ) : null}
                         <div className="cot-numeros" style={s.numeros}>
                           <label style={s.etiqueta}>
                             Cant.
@@ -449,6 +629,14 @@ export default function EditarCotizacionPage() {
                 Condiciones / notas (salen en el PDF)
                 <textarea value={notas} onChange={(e) => { setNotas(e.target.value); marcar(); }} rows={3} style={{ ...s.input, resize: 'vertical' }} />
               </label>
+              <label style={{ ...s.etiqueta, display: 'block', marginTop: '10px' }}>
+                Medios de pago (salen en el PDF; vacío = no salen)
+                <textarea value={mediosPago} onChange={(e) => { setMediosPago(e.target.value); setMensajeMedios(''); marcar(); }} rows={3} style={{ ...s.input, resize: 'vertical' }} />
+              </label>
+              <button type="button" onClick={guardarMediosPredeterminados} style={{ ...s.btnLink, fontSize: '12px', marginTop: '4px' }}>
+                Usar estos medios de pago en todas las cotizaciones nuevas
+              </button>
+              {mensajeMedios ? <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>{mensajeMedios}</div> : null}
             </div>
 
             <div style={{ ...s.card, ...s.tarjetaTotal }}>
