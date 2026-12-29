@@ -34,6 +34,9 @@ function Contenido() {
   const router = useRouter();
   const params = useSearchParams();
   const elegido = params.get('evento') || '';
+  // Dic 2026: filtro por fechas (en la dirección, para no perderlo al recargar).
+  const desde = params.get('desde') || '';
+  const hasta = params.get('hasta') || '';
 
   const [eventos, setEventos] = useState([]);
   const [aviso, setAviso] = useState('');
@@ -42,6 +45,24 @@ function Contenido() {
   const [error, setError] = useState('');
   const [abierta, setAbierta] = useState(null);
   const [empresa, setEmpresa] = useState({});
+  // Dic 2026: factura electrónica de las ventas de la página (Tienda web).
+  const [facturas, setFacturas] = useState({});
+  const [errorFacturas, setErrorFacturas] = useState('');
+  const [buscar, setBuscar] = useState('');
+
+  function irA(cambios) {
+    const q = new URLSearchParams({ evento: elegido, ...(desde ? { desde } : {}), ...(hasta ? { hasta } : {}), ...cambios });
+    for (const [k, v] of [...q.entries()]) if (!v) q.delete(k);
+    router.replace(`/eventos?${q.toString()}`);
+  }
+  function hoyBogota(dias = 0) {
+    const d = new Date(Date.now() + dias * 86400000);
+    return d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  }
+  function rangoMes() {
+    const hoy = hoyBogota();
+    return { desde: `${hoy.slice(0, 7)}-01`, hasta: hoy };
+  }
 
   useEffect(() => {
     fetch('/api/eventos')
@@ -66,16 +87,34 @@ function Contenido() {
     setCargando(true);
     setError('');
     try {
-      const d = await (await fetch(`/api/eventos?evento=${encodeURIComponent(elegido)}`)).json();
-      if (d.ok) setDatos(d);
-      else setError(d.error || 'No se pudo cargar el evento');
+      const q = new URLSearchParams({ evento: elegido, ...(desde ? { desde } : {}), ...(hasta ? { hasta } : {}) });
+      const d = await (await fetch(`/api/eventos?${q.toString()}`)).json();
+      if (d.ok) {
+        setDatos(d);
+        // Números de factura de los pedidos de la página.
+        const refs = [...new Set((d.ventas || []).map((v) => v.pedidoWeb).filter(Boolean))];
+        setErrorFacturas('');
+        if (refs.length) {
+          fetch('/api/eventos/facturas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ referencias: refs }) })
+            .then((r) => r.json())
+            .then((f) => (f.ok ? setFacturas(f.facturas || {}) : setErrorFacturas(f.error || 'No se pudieron consultar las facturas')))
+            .catch(() => setErrorFacturas('No se pudieron consultar las facturas'));
+        } else setFacturas({});
+      } else setError(d.error || 'No se pudo cargar el evento');
     } catch {
       setError('Error de conexión');
     } finally {
       setCargando(false);
     }
-  }, [elegido]);
+  }, [elegido, desde, hasta]);
   useEffect(() => { cargar(); }, [cargar]);
+
+  const ventasFiltradas = (datos?.ventas || []).filter((v) => {
+    const t = buscar.trim().toLowerCase();
+    if (!t) return true;
+    const f = v.pedidoWeb ? facturas[v.pedidoWeb] : null;
+    return [String(v.id), v.cliente_nombre, v.pedidoWeb, f?.numero].some((x) => String(x || '').toLowerCase().includes(t));
+  });
 
   async function anular(v) {
     if (!window.confirm(`¿Anular la venta #${v.id} de ${moneda(v.total)}? Los productos vuelven a su bodega.`)) return;
@@ -127,13 +166,25 @@ function Contenido() {
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '14px' }}>
         <select
           value={elegido}
-          onChange={(e) => router.replace(`/eventos?evento=${encodeURIComponent(e.target.value)}`)}
+          onChange={(e) => irA({ evento: e.target.value })}
           style={{ padding: '10px', borderRadius: '10px', border: '1px solid var(--border)', fontSize: '15px', minWidth: '200px' }}
         >
           {!eventos.length && <option value="">Todavía no hay ventas de eventos</option>}
           {elegido && !eventos.some((e) => e.evento === elegido) && <option value={elegido}>{elegido}</option>}
           {eventos.map((e) => <option key={e.evento} value={e.evento}>{e.evento} · {moneda(e.total)}</option>)}
         </select>
+        <label style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          Desde
+          <input type="date" value={desde} onChange={(e) => irA({ desde: e.target.value })} style={{ padding: '8px', borderRadius: '9px', border: '1px solid var(--border)' }} />
+        </label>
+        <label style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          Hasta
+          <input type="date" value={hasta} onChange={(e) => irA({ hasta: e.target.value })} style={{ padding: '8px', borderRadius: '9px', border: '1px solid var(--border)' }} />
+        </label>
+        <button type="button" className="ev-btn" onClick={() => irA({ desde: hoyBogota(), hasta: hoyBogota() })}>Hoy</button>
+        <button type="button" className="ev-btn" onClick={() => irA({ desde: hoyBogota(-6), hasta: hoyBogota() })}>7 días</button>
+        <button type="button" className="ev-btn" onClick={() => irA(rangoMes())}>Este mes</button>
+        {desde || hasta ? <button type="button" className="ev-btn" onClick={() => irA({ desde: '', hasta: '' })}>Todo</button> : null}
         <button type="button" className="ev-btn" onClick={cargar} disabled={cargando}>{cargando ? 'Actualizando...' : '↻ Actualizar'}</button>
         <Link href="/ventas/rapida" className="ev-btn" style={{ marginLeft: 'auto' }}>+ Venta rápida</Link>
       </div>
@@ -207,13 +258,31 @@ function Contenido() {
 
           <div className="ev-box">
             <h3>Ventas ({datos.ventas.length}{datos.resumen.anuladas ? `, ${datos.resumen.anuladas} anulada(s)` : ''})</h3>
-            {datos.ventas.map((v) => (
+            <input
+              value={buscar}
+              onChange={(e) => setBuscar(e.target.value)}
+              placeholder="Buscar por N.° de factura (ej. GS289), pedido, venta o cliente…"
+              style={{ width: '100%', boxSizing: 'border-box', padding: '10px', borderRadius: '10px', border: '1px solid var(--border)', fontSize: '14px', marginBottom: '6px' }}
+            />
+            {errorFacturas ? <div style={{ fontSize: '12px', color: 'var(--danger)', marginBottom: '6px' }}>{errorFacturas}</div> : null}
+            {ventasFiltradas.map((v) => {
+              const f = v.pedidoWeb ? facturas[v.pedidoWeb] : undefined;
+              return (
               <div key={v.id} style={{ borderBottom: '1px solid var(--border)', padding: '10px 0', opacity: v.anulada ? 0.5 : 1 }}>
                 <div onClick={() => setAbierta(abierta === v.id ? null : v.id)} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', cursor: 'pointer' }}>
                   <span>
                     <strong>#{v.id}</strong> · {fechaHora(v.creado_en)} · {v.medio_pago}
                     {v.cliente_nombre ? ` · ${v.cliente_nombre}` : ''}
                     {v.anulada ? ' · ANULADA' : ''}
+                    {v.pedidoWeb ? (
+                      f?.numero ? (
+                        <span style={{ marginLeft: '6px', padding: '2px 8px', borderRadius: '999px', background: f.emitida ? '#e7f6ec' : '#fff4e5', color: f.emitida ? '#1e7b3a' : '#8a5a00', fontSize: '12px', fontWeight: 700 }}>
+                          🧾 {f.numero}{f.emitida ? '' : ' (sin emitir)'}
+                        </span>
+                      ) : f === null ? (
+                        <span style={{ marginLeft: '6px', padding: '2px 8px', borderRadius: '999px', background: '#fdecea', color: '#b42318', fontSize: '12px', fontWeight: 700 }}>Sin factura</span>
+                      ) : null
+                    ) : null}
                   </span>
                   <strong style={{ textDecoration: v.anulada ? 'line-through' : 'none' }}>{moneda(v.total)}</strong>
                 </div>
@@ -226,6 +295,13 @@ function Contenido() {
                       </div>
                     ))}
                     {v.vendedor_nombre && <div style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>Vendedor: {v.vendedor_nombre}</div>}
+                    {v.pedidoWeb && <div style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>Pedido de la página: {v.pedidoWeb}</div>}
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
+                      {f?.url ? (
+                        <a className="ev-btn" href={f.url} target="_blank" rel="noopener noreferrer">📄 Ver / reimprimir factura {f.numero}</a>
+                      ) : null}
+                      <a className="ev-btn" href={`/historial/${v.id}/imprimir`} target="_blank" rel="noopener noreferrer">🖨️ Comprobante del POS</a>
+                    </div>
                     {!v.anulada && (
                       <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
                         <a
@@ -256,8 +332,10 @@ function Contenido() {
                   </div>
                 )}
               </div>
-            ))}
-            {!datos.ventas.length && <div style={{ color: 'var(--text-secondary)' }}>Todavía no hay ventas en este evento.</div>}
+              );
+            })}
+            {!datos.ventas.length && <div style={{ color: 'var(--text-secondary)' }}>{desde || hasta ? 'No hay ventas en esas fechas.' : 'Todavía no hay ventas en este evento.'}</div>}
+            {datos.ventas.length > 0 && !ventasFiltradas.length && <div style={{ color: 'var(--text-secondary)' }}>Ninguna venta coincide con la búsqueda.</div>}
           </div>
         </>
       )}
