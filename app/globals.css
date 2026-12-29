@@ -154,3 +154,16 @@ input[type='number']::-webkit-inner-spin-button {
   .aj-tabla td.aj-quitar { position: absolute; top: 12px; right: 0; }
   .aj-tabla td input, .aj-tabla td select { width: 100%; box-sizing: border-box; }
 }
+
+/* Dic 2026: en celular hay una barra de accesos fija abajo (BarraMovil,
+   ~64px). Todo lo que flotaba pegado al borde de abajo (pestañas de venta,
+   botón de cobrar de la venta rápida, barra de cotizar desde foto, avisos)
+   se sube por encima de ella para que no la tape ni quede tapado. */
+@media (max-width: 768px) {
+  .pos-pestanas-bar { bottom: calc(74px + env(safe-area-inset-bottom)) !important; left: 10px !important; right: 66px !important; }
+  .pos-pestanas-bar > div { padding: 6px 10px !important; font-size: 12px !important; }
+  .vr-barra, .cdf-barra { bottom: calc(64px + env(safe-area-inset-bottom)) !important; padding-bottom: 10px !important; }
+  .vr { padding-bottom: 180px !important; }
+  .cdf { padding-bottom: 200px !important; }
+  .pos-sobre-barra { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
+}

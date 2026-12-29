@@ -634,7 +634,7 @@ export default function ReabastecimientoPage() {
       </div>
 
       {carrito.length > 0 && (
-        <div style={styles.flotanteContenedor}>
+        <div className="pos-sobre-barra" style={styles.flotanteContenedor}>
           {carritoAbierto && (
             <div style={styles.flotantePanel}>
               <div style={styles.flotanteHeader}>

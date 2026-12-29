@@ -132,7 +132,7 @@ export default function AvisoPedidoDistribuidor() {
   if (!pedido) return null;
 
   return (
-    <div className="pos-no-imprimir" role="alert" style={styles.cartel}>
+    <div className="pos-no-imprimir pos-sobre-barra" role="alert" style={styles.cartel}>
       <div style={styles.encabezado}>
         <span style={styles.icono} aria-hidden="true">🔔</span>
         <strong>Nuevo pedido de distribuidor</strong>

@@ -18,6 +18,41 @@ import { instanteHoyColombia } from '../lib/horaColombia';
 // guardar. Así el número no se puede "acomodar" al esperado.
 const POSPONER_MIN = 10;
 
+// Dic 2026: si el arqueo programado se pospone, el PC pita cada 2 segundos
+// hasta que se registre (se callan mientras la ventana del arqueo está
+// abierta, para poder contar tranquilos). El sonido se hace con el propio
+// navegador (Web Audio), no hace falta ningún archivo.
+const PITIDO_CADA_MS = 2000;
+let audioCtx = null;
+function prepararAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch {
+    /* sin audio en este navegador */
+  }
+}
+function pitar() {
+  try {
+    if (!audioCtx) return;
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const vol = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 1400;
+    vol.gain.setValueAtTime(0.0001, t);
+    vol.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+    vol.gain.setValueAtTime(0.25, t + 0.25);
+    vol.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    osc.connect(vol).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.32);
+  } catch {
+    /* nada */
+  }
+}
+
 export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
   const [abierto, setAbierto] = useState(false);
   const [programado, setProgramado] = useState(false);
@@ -31,6 +66,15 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
   const pospuestoHasta = useRef(0);
   const abiertoRef = useRef(false);
   abiertoRef.current = abierto;
+  // Arqueo programado pospuesto y todavía sin hacer: suena el pitido.
+  const [pendienteSonando, setPendienteSonando] = useState(false);
+
+  useEffect(() => {
+    if (!pendienteSonando || abierto) return undefined;
+    pitar();
+    const intervalo = setInterval(pitar, PITIDO_CADA_MS);
+    return () => clearInterval(intervalo);
+  }, [pendienteSonando, abierto]);
 
   function abrir(esProgramado) {
     setProgramado(esProgramado);
@@ -79,6 +123,7 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
         if (cancelado || !data.ok) return;
         if (data.pendiente) {
           setHora(data.hora);
+          prepararAudio();
           abrir(true);
           // Por si lo posponen: se vuelve a revisar cuando se cumplan los
           // 10 minutos (si ya lo hicieron, el servidor dirá que no está
@@ -86,6 +131,7 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
           volverARevisarEn(POSPONER_MIN * 60000);
           return;
         }
+        setPendienteSonando(false); // ya se hizo (o ya no aplica)
         if (!data.activo) return; // arqueo programado desactivado: no hay nada que esperar
         const [h, m] = String(data.hora || '').split(':').map(Number);
         if (!Number.isFinite(h) || !Number.isFinite(m)) return;
@@ -109,6 +155,8 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
 
   function posponer() {
     pospuestoHasta.current = Date.now() + POSPONER_MIN * 60000;
+    prepararAudio(); // el clic permite que el navegador suene
+    setPendienteSonando(true);
     setAbierto(false);
   }
 
@@ -140,6 +188,9 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
         return;
       }
       setResultado(data.arqueo);
+      // Cualquier arqueo registrado (programado o con el botón) calla el pitido.
+      setPendienteSonando(false);
+      pospuestoHasta.current = 0;
     } catch {
       setError('No hay conexión. Intenta de nuevo cuando vuelva el internet.');
     } finally {
@@ -163,7 +214,14 @@ export default function ArqueoCaja({ turno, vendedores = [], enLinea = true }) {
 
   return (
     <>
-      <button onClick={() => abrir(false)} style={styles.link}>Arqueo</button>
+      <button onClick={() => abrir(pendienteSonando)} style={styles.link}>Arqueo</button>
+
+      {pendienteSonando && !abierto && createPortal(
+        <button className="pos-sobre-barra" onClick={() => abrir(true)} style={styles.avisoPendiente}>
+          🔔 Arqueo de caja pendiente — toca aquí para hacerlo y que deje de sonar
+        </button>,
+        document.body
+      )}
 
       {/* El recuadro se dibuja directamente en el <body> (createPortal), no
           dentro de la línea del turno donde está el botón: si no, hereda su
@@ -272,6 +330,23 @@ const styles = {
     maxHeight: '90vh',
     overflowY: 'auto',
     boxShadow: '0 12px 40px rgba(0,0,0,0.2)',
+  },
+  avisoPendiente: {
+    position: 'fixed',
+    left: '50%',
+    bottom: '18px',
+    transform: 'translateX(-50%)',
+    zIndex: 290,
+    background: '#dc2626',
+    color: '#fff',
+    border: 'none',
+    borderRadius: '999px',
+    padding: '12px 20px',
+    fontWeight: 700,
+    fontSize: '14px',
+    cursor: 'pointer',
+    boxShadow: '0 8px 24px rgba(220,38,38,0.45)',
+    maxWidth: 'calc(100% - 32px)',
   },
   avisoHora: { background: '#fef3c7', color: '#92400e', borderRadius: '8px', padding: '8px 10px', fontSize: '13px', fontWeight: 600, marginTop: 0 },
   etiqueta: { display: 'block', fontSize: '13px', color: 'var(--text-secondary)', marginTop: '12px' },
