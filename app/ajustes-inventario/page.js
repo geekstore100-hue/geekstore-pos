@@ -96,6 +96,19 @@ export default function AjustesInventarioPage() {
   const [claveIngresada, setClaveIngresada] = useState('');
   const [errorClave, setErrorClave] = useState('');
   const [verificandoClave, setVerificandoClave] = useState(false);
+  // Dic 2026: recordar este celular/computador 30 días (cookie firmada).
+  const [recordar, setRecordar] = useState(true);
+  const [recordado, setRecordado] = useState(false);
+
+  async function olvidarDispositivo() {
+    await fetch('/api/configuracion/clave-admin/verificar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ olvidar: true }),
+    }).catch(() => {});
+    setRecordado(false);
+    setAccesoPermitido(false);
+  }
 
   async function verificarAcceso(e) {
     if (e) e.preventDefault();
@@ -104,12 +117,13 @@ export default function AjustesInventarioPage() {
     const res = await fetch('/api/configuracion/clave-admin/verificar', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clave: claveIngresada }),
+      body: JSON.stringify({ clave: claveIngresada, recordar }),
     });
     const data = await res.json();
     setVerificandoClave(false);
     if (data.ok && data.valida) {
       setAccesoPermitido(true);
+      setRecordado(Boolean(data.recordado));
     } else {
       setErrorClave(data.error || 'Clave incorrecta');
     }
@@ -125,7 +139,10 @@ export default function AjustesInventarioPage() {
       const data = await res.json();
       // Si no hay clave configurada, la verificación con clave vacía ya viene
       // como válida (no hay nada que bloquear todavía).
-      if (data.ok && data.valida) setAccesoPermitido(true);
+      if (data.ok && data.valida) {
+        setAccesoPermitido(true);
+        setRecordado(Boolean(data.recordado));
+      }
       setVerificandoAcceso(false);
     })();
   }, []);
@@ -256,6 +273,31 @@ export default function AjustesInventarioPage() {
     }
     return encontrados;
   }
+
+  // Dic 2026: "🔧 Ajustar stock" desde Inventario (celular) abre esta
+  // pantalla con ?ref=<referencia>: el producto queda escogido en la primera
+  // fila, listo para poner la cantidad.
+  const refInicial = useRef(null);
+  useEffect(() => {
+    if (refInicial.current === null) {
+      try {
+        refInicial.current = new URLSearchParams(window.location.search).get('ref') || '';
+      } catch {
+        refInicial.current = '';
+      }
+    }
+    const ref = refInicial.current;
+    if (!ref || !productos.length) return;
+    const p = productos.find((x) => String(x.referencia) === ref);
+    refInicial.current = '';
+    if (!p) return;
+    setFilas((prev) => {
+      const vacia = prev.find((f) => !f.producto_id && !f.busquedaProducto);
+      const base = vacia || nuevaLinea();
+      const fila = { ...base, producto_id: String(p.id), busquedaProducto: `${p.referencia} - ${p.nombre}`, costo: Number(p.precio_costo) || 0 };
+      return vacia ? prev.map((f) => (f._key === vacia._key ? fila : f)) : [...prev, fila];
+    });
+  }, [productos]);
 
   function seleccionarProducto(key, producto) {
     setFilas((prev) =>
@@ -548,6 +590,10 @@ export default function AjustesInventarioPage() {
                 autoFocus
               />
             </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', margin: '4px 0 10px' }}>
+              <input type="checkbox" checked={recordar} onChange={(e) => setRecordar(e.target.checked)} />
+              Recordar este dispositivo por 30 días
+            </label>
             {errorClave && <p style={{ color: 'var(--danger)' }}>{errorClave}</p>}
             <button type="submit" disabled={verificandoClave} style={styles.btnPrimario}>
               {verificandoClave ? 'Verificando...' : 'Entrar'}
@@ -562,6 +608,14 @@ export default function AjustesInventarioPage() {
     <Shell title="Ajustes de inventario">
       <div style={{ ...styles.card, ...(editando ? styles.cardEditando : {}) }} ref={formularioRef}>
         <h2 style={{ marginTop: 0 }}>{editando ? `Editando ajuste de inventario #${editando.id}` : 'Nuevo ajuste de inventario'}</h2>
+        {recordado ? (
+          <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '-6px 0 10px' }}>
+            🔓 Este dispositivo está recordado (no pide la clave por 30 días).{' '}
+            <button type="button" onClick={olvidarDispositivo} style={{ border: 'none', background: 'none', padding: 0, color: 'var(--teal-dark)', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px' }}>
+              Olvidar este dispositivo
+            </button>
+          </p>
+        ) : null}
         <p style={{ color: 'var(--text-secondary)', marginTop: '-8px' }}>
           Modifica las cantidades de los productos que tienes en la bodega seleccionada.
         </p>
@@ -615,7 +669,7 @@ export default function AjustesInventarioPage() {
           className="pos-tabla-scroll"
           onScroll={() => { if (filaBuscando) actualizarPosicionDropdown(filaBuscando); }}
         >
-          <table style={styles.tabla}>
+          <table className="aj-tabla" style={styles.tabla}>
             <thead>
               <tr style={{ background: 'var(--bg)' }}>
                 <th style={styles.th}>Producto</th>
@@ -632,7 +686,7 @@ export default function AjustesInventarioPage() {
             <tbody>
               {filas.map((f) => (
                 <tr key={f._key} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ ...styles.td, minWidth: '220px', position: 'relative' }}>
+                  <td data-label="Producto" className="aj-producto" style={{ ...styles.td, minWidth: '220px', position: 'relative' }}>
                     <input
                       ref={(el) => { inputsBusqueda.current[f._key] = el; }}
                       value={f.busquedaProducto}
@@ -665,10 +719,10 @@ export default function AjustesInventarioPage() {
                       </div>
                     )}
                   </td>
-                  <td style={styles.td}>{f.producto_id ? moneda(f.costo) : '-'}</td>
-                  <td style={styles.td}>{f.producto_id ? cantidadBaseDe(f) : '-'}</td>
-                  <td style={styles.td}>{f.producto_id ? stockDistribuidorDe(f) : '-'}</td>
-                  <td style={styles.td}>
+                  <td data-label="Costo" style={styles.td}>{f.producto_id ? moneda(f.costo) : '-'}</td>
+                  <td data-label="Cantidad actual" style={styles.td}>{f.producto_id ? cantidadBaseDe(f) : '-'}</td>
+                  <td data-label="En Distribuidor" style={styles.td}>{f.producto_id ? stockDistribuidorDe(f) : '-'}</td>
+                  <td data-label="Objetivo" style={styles.td}>
                     <select
                       value={f.objetivo}
                       onChange={(e) => actualizarFila(f._key, 'objetivo', e.target.value)}
@@ -678,7 +732,7 @@ export default function AjustesInventarioPage() {
                       <option value="disminuir">Disminuir</option>
                     </select>
                   </td>
-                  <td style={styles.td}>
+                  <td data-label="Cantidad" style={styles.td}>
                     <input
                       type="number"
                       min="0"
@@ -687,16 +741,16 @@ export default function AjustesInventarioPage() {
                       style={styles.inputCelda}
                     />
                   </td>
-                  <td style={{ ...styles.td, ...(f.producto_id ? colorValor(cantidadFinalDe(f)) : {}) }}>
+                  <td data-label="Cantidad final" style={{ ...styles.td, ...(f.producto_id ? colorValor(cantidadFinalDe(f)) : {}) }}>
                     {f.producto_id ? cantidadFinalDe(f) : '-'}
                     {f.producto_id && cantidadFinalDe(f) < 0 ? (
                       <div style={{ fontSize: '11px', fontWeight: 400 }}>No alcanza</div>
                     ) : null}
                   </td>
-                  <td style={{ ...styles.td, ...(f.producto_id ? colorValor(totalAjustadoDe(f)) : {}) }}>
+                  <td data-label="Total ajustado" style={{ ...styles.td, ...(f.producto_id ? colorValor(totalAjustadoDe(f)) : {}) }}>
                     {f.producto_id ? moneda(totalAjustadoDe(f)) : '-'}
                   </td>
-                  <td style={styles.td}>
+                  <td className="aj-quitar" style={styles.td}>
                     <button type="button" onClick={() => quitarFila(f._key)} style={styles.btnQuitar}>×</button>
                   </td>
                 </tr>

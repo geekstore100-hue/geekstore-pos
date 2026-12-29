@@ -127,3 +127,30 @@ input[type='number']::-webkit-inner-spin-button {
     right: 8px;
   }
 }
+
+/* Dic 2026: vistas distintas para celular y computador (ej. Inventario:
+   tarjetas en celular, tabla en computador). */
+.pos-solo-movil { display: none; }
+@media (max-width: 768px) {
+  .pos-solo-movil { display: block; }
+  .pos-solo-escritorio { display: none !important; }
+}
+@media (max-width: 768px) {
+  /* Inventario: título arriba y los botones debajo, a lo ancho. */
+  .pos-prod-header { flex-direction: column !important; align-items: stretch !important; gap: 10px; }
+  .pos-prod-header > div { width: 100%; }
+  .pos-prod-header > div > * { flex: 1 1 auto; text-align: center; }
+}
+
+/* Dic 2026: Ajustes de inventario en celular: cada producto como tarjeta
+   (la tabla de 9 columnas no cabía). */
+@media (max-width: 768px) {
+  .aj-tabla thead { display: none; }
+  .aj-tabla, .aj-tabla tbody { display: block; width: 100%; }
+  .aj-tabla tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding: 12px 0; border-bottom: 1px solid var(--border); position: relative; }
+  .aj-tabla td { display: block; padding: 0 !important; border: none !important; min-width: 0 !important; font-size: 14px; }
+  .aj-tabla td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--text-secondary); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 2px; }
+  .aj-tabla td.aj-producto { grid-column: 1 / -1; padding-right: 40px !important; }
+  .aj-tabla td.aj-quitar { position: absolute; top: 12px; right: 0; }
+  .aj-tabla td input, .aj-tabla td select { width: 100%; box-sizing: border-box; }
+}

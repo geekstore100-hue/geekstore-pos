@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import sql from '../../../../../lib/db';
 import { verificarClave } from '../../../../../lib/claveAdmin';
 import { ipDe, minutosBloqueado, registrarFallo, limpiarFallos } from '../../../../../lib/limiteIntentos';
+import { COOKIE_RECORDAR, DURACION_SEG, crearRecordado, recordadoValido } from '../../../../../lib/recordarAjustes';
 
 // Verifica una clave contra la de administrador guardada. Se usa para
 // desbloquear pantallas restringidas (por ahora, Ajustes de inventario).
@@ -17,6 +18,13 @@ export async function POST(request) {
     const body = await request.json();
     const clave = body.clave || '';
 
+    // Dic 2026: "Olvidar este dispositivo".
+    if (body.olvidar) {
+      const r = NextResponse.json({ ok: true, olvidado: true });
+      r.cookies.set(COOKIE_RECORDAR, '', { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 0 });
+      return r;
+    }
+
     const [fila] = await sql`SELECT valor FROM configuracion WHERE clave = 'clave_administrador'`;
 
     if (!fila?.valor) {
@@ -25,6 +33,10 @@ export async function POST(request) {
     }
 
     if (!clave) {
+      // Dic 2026: este navegador quedó recordado (cookie firmada, 30 días).
+      if (recordadoValido(request.cookies.get(COOKIE_RECORDAR)?.value, fila.valor)) {
+        return NextResponse.json({ ok: true, valida: true, configurada: true, recordado: true });
+      }
       return NextResponse.json({ ok: true, valida: false, configurada: true });
     }
 
@@ -43,7 +55,11 @@ export async function POST(request) {
     if (valida) await limpiarFallos(llaveLimite);
     else await registrarFallo(llaveLimite);
 
-    return NextResponse.json({ ok: true, valida, configurada: true });
+    const respuesta = NextResponse.json({ ok: true, valida, configurada: true, ...(valida && body.recordar ? { recordado: true } : {}) });
+    if (valida && body.recordar) {
+      respuesta.cookies.set(COOKIE_RECORDAR, crearRecordado(fila.valor), { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: DURACION_SEG });
+    }
+    return respuesta;
   } catch (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }

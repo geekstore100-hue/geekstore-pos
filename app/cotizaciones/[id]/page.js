@@ -404,6 +404,38 @@ export default function EditarCotizacionPage() {
 
   return (
     <Shell title={esNueva ? 'Nueva cotización' : guardada ? `Cotización ${numeroCotizacion(guardada.id)}` : 'Cotización'}>
+      {/* Dic 2026: en celular, total + Guardar + PDF fijos abajo (encima de la
+          barra de accesos), para no tener que bajar hasta el final. */}
+      <style>{`
+        .cot-barra-movil { display: none; }
+        @media (max-width: 768px) {
+          .cot-barra-movil {
+            display: flex; align-items: center; gap: 8px; position: fixed; left: 8px; right: 8px; z-index: 44;
+            bottom: calc(70px + env(safe-area-inset-bottom)); padding: 8px 10px; border-radius: 14px;
+            background: #0b0f1a; color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+          }
+          .cot-barra-movil .t { flex: 1; min-width: 0; }
+          .cot-barra-movil .t small { display: block; font-size: 11px; color: #a3aec2; }
+          .cot-barra-movil .t strong { font-size: 17px; color: #19c3ff; }
+          .cot-barra-movil button { border: 0; border-radius: 10px; padding: 10px 12px; font-weight: 700; font-size: 13px; cursor: pointer; }
+          .pos-main { padding-bottom: 170px !important; }
+          .pos-boton-panico { bottom: calc(140px + env(safe-area-inset-bottom)) !important; }
+        }
+      `}</style>
+      {!cargando ? (
+        <div className="cot-barra-movil">
+          <div className="t">
+            <small>{lineas.length} producto{lineas.length === 1 ? '' : 's'}{cambios ? ' · sin guardar' : ''}</small>
+            <strong>{pesos(total)}</strong>
+          </div>
+          <button type="button" onClick={guardar} disabled={!!trabajando || (!cambios && !!guardada)} style={{ background: '#1f2937', color: '#fff' }}>
+            {trabajando === 'guardar' ? '…' : guardada && !cambios ? '✓ Guardada' : 'Guardar'}
+          </button>
+          <button type="button" onClick={() => pdf('compartir')} disabled={!!trabajando || !lineas.length} style={{ background: '#19c3ff', color: '#04121c' }}>
+            {trabajando === 'compartir' ? '…' : '📄 PDF'}
+          </button>
+        </div>
+      ) : null}
       <div style={{ marginBottom: '14px', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
         <Link href="/cotizaciones" style={{ color: 'var(--teal-dark)', fontSize: '14px' }}>← Todas las cotizaciones</Link>
         {cambios && <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Hay cambios sin guardar</span>}

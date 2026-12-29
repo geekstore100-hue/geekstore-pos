@@ -1391,7 +1391,7 @@ export default function ProductosPage() {
 
   return (
     <Shell title={sedeSesion ? 'Coleccionables' : 'Productos'} sede={sedeSesion?.nombre || null}>
-      <div style={styles.header}>
+      <div className="pos-prod-header" style={styles.header}>
         <h2 style={{ margin: 0 }}>{sedeSesion ? `Coleccionables de ${sedeSesion.nombre}` : verSede ? 'Coleccionables de Venecia (web)' : 'Catálogo'}</h2>
         {sedeSesion ? (
           <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
@@ -2227,7 +2227,54 @@ export default function ProductosPage() {
         {cargando ? (
           <p>Cargando...</p>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <>
+          {/* Dic 2026: en celular, tarjetas en vez de la tabla (los nombres se
+              partían en 4 renglones y el precio quedaba cortado). */}
+          <div className="pos-solo-movil">
+            {productosPagina.map((p) => (
+              <div key={p.id} style={styles.tarjetaMovil}>
+                <div onClick={() => abrirDetalle(p)} style={{ display: 'flex', gap: '10px', alignItems: 'center', cursor: 'pointer', minWidth: 0 }}>
+                  {p.imagen_key ? (
+                    <img src={`/api/imagenes/${p.imagen_key}`} alt="" style={{ ...styles.miniatura, width: '52px', height: '52px' }} />
+                  ) : (
+                    <div style={{ ...styles.miniaturaVacia, width: '52px', height: '52px', flex: 'none' }} />
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: '15px', lineHeight: 1.3 }}>{p.nombre}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                      Ref. {p.referencia}{p.categoria_nombre ? ` · ${p.categoria_nombre}` : ''}
+                      {p.activo ? '' : ' · Inactivo'}
+                      {p.mostrar_en_tienda === false ? ' · No sale en la tienda' : ''}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '10px' }}>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: '17px' }}>{moneda(p.precio_venta)}</div>
+                    {!sedeSesion && !verSede && p.es_inventariable !== false ? (
+                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Costo {moneda(p.precio_costo)}{Number(p.precio_distribuidor) > 0 ? ` · Distrib. ${moneda(p.precio_distribuidor)}` : ''}</div>
+                    ) : null}
+                  </div>
+                  {p.es_inventariable === false ? (
+                    <span style={styles.tagServicio}>Servicio</span>
+                  ) : (
+                    <span style={{ ...styles.stockMovil, ...(Number(p.stock) > 0 ? {} : styles.stockMovilCero) }}>
+                      {Number(p.stock) > 0 ? `${p.stock} en stock` : 'Agotado'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+                  <button onClick={() => abrirDetalle(p)} style={styles.btnMovil}>Ver detalle</button>
+                  {!sedeSesion && p.es_inventariable !== false ? (
+                    <a href={`/ajustes-inventario?ref=${encodeURIComponent(p.referencia)}`} style={styles.btnMovil}>🔧 Ajustar stock</a>
+                  ) : null}
+                  <button onClick={() => editarProducto(p)} style={{ ...styles.btnMovil, flex: '0 0 auto' }} aria-label="Editar producto">✏️</button>
+                </div>
+              </div>
+            ))}
+            {productosPagina.length === 0 && <p>{productos.length === 0 ? 'No hay productos todavía.' : 'Ningún producto coincide con la búsqueda.'}</p>}
+          </div>
+          <table className="pos-solo-escritorio" style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
                 <th style={styles.th}></th>
@@ -2298,6 +2345,7 @@ export default function ProductosPage() {
               )}
             </tbody>
           </table>
+          </>
         )}
 
         {!cargando && productosFiltrados.length > 0 && (
@@ -2515,6 +2563,10 @@ export default function ProductosPage() {
 }
 
 const styles = {
+  tarjetaMovil: { border: '1px solid var(--border)', borderRadius: '14px', padding: '12px', marginBottom: '10px', background: '#fff' },
+  stockMovil: { padding: '5px 10px', borderRadius: '999px', background: '#e7f6ec', color: '#1e7b3a', fontWeight: 700, fontSize: '13px', whiteSpace: 'nowrap' },
+  stockMovilCero: { background: '#fdecea', color: '#b42318' },
+  btnMovil: { flex: 1, textAlign: 'center', padding: '9px 10px', borderRadius: '10px', border: '1px solid var(--border)', background: '#fff', color: 'var(--text)', fontWeight: 600, fontSize: '13px', textDecoration: 'none', cursor: 'pointer' },
   tarjetaIA: {
     background: '#faf5ff',
     border: '1px solid #e9d5ff',

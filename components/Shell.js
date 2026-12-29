@@ -8,6 +8,7 @@ import PanicoBoton from './PanicoBoton';
 import PanicoReceptor from './PanicoReceptor';
 import AvisoPedidoDistribuidor from './AvisoPedidoDistribuidor';
 import AvisoPedidosWeb from './AvisoPedidosWeb';
+import BarraMovil from './BarraMovil';
 
 // sede (nov 2026): nombre de la sede externa con sesión limitada (Geek
 // Store Venecia, ver lib/sesionSede.js). Se muestra solo una barra simple
@@ -130,6 +131,32 @@ export default function Shell({ title, children, sede = null }) {
           }
           .pos-aviso-movil { display: block; }
         }
+        /* Dic 2026: barra de accesos fija abajo en celular (BarraMovil). */
+        .pos-barra-movil { display: none; }
+        @media (max-width: 768px) {
+          .pos-barra-movil {
+            display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+            background: #fff; border-top: 1px solid var(--border);
+            padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+            box-shadow: 0 -6px 18px rgba(15, 23, 42, 0.06);
+          }
+          .pos-barra-movil a {
+            flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+            padding: 6px 2px; border-radius: 12px; color: #64748b; text-decoration: none;
+            font-size: 11px; font-weight: 600;
+          }
+          .pos-barra-movil a.activo { color: var(--teal-dark); background: var(--teal-light); }
+          .pos-barra-movil a { position: relative; }
+          .pos-barra-movil-num {
+            position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px;
+            border-radius: 999px; background: #ff2e88; color: #fff; font-size: 11px; line-height: 18px; text-align: center;
+          }
+          .pos-main { padding-bottom: 96px !important; }
+          .pos-topbar { position: sticky; top: 0; z-index: 30; }
+          /* El ojo (pánico) queda encima de la barra, no sobre ella. */
+          .pos-boton-panico { bottom: calc(78px + env(safe-area-inset-bottom)) !important; right: 10px !important; }
+          .pos-boton-inicio { display: none !important; }
+        }
         @media (max-width: 640px) {
           .pos-topbar { padding: 0 12px; }
           .pos-topbar .pos-title { font-size: 14px; }
@@ -166,6 +193,7 @@ export default function Shell({ title, children, sede = null }) {
           (solo actúa en computador) — cada uno vive acá para estar
           disponible en cualquier pantalla que use Shell, sin tener que
           acordarse de agregarlos página por página. Ver ambos archivos. */}
+      <BarraMovil />
       <PanicoBoton />
       <PanicoReceptor />
       {/* Cartel de pedido nuevo de distribuidor (usa la misma consulta de
