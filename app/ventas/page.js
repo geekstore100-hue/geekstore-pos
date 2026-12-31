@@ -78,6 +78,14 @@ export default function VentasPage() {
     el.select();
   }
   const [error, setError] = useState('');
+  // Dic 2026: "Vender por pedido" — computadores del catálogo de la tienda
+  // (Compuoriente / Technology Store) que no están en el inventario del POS.
+  const [catalogoPcs, setCatalogoPcs] = useState(null); // null = sin cargar
+  const [proveedoresPedido, setProveedoresPedido] = useState([]);
+  const [pedidoPc, setPedidoPc] = useState(null); // equipo escogido (abre el formulario)
+  const [formPedido, setFormPedido] = useState({ precio: '', costo: '', con_iva: null, proveedor_id: '', numero: '' });
+  const [guardandoPedido, setGuardandoPedido] = useState(false);
+  const [errorPedido, setErrorPedido] = useState('');
   const [mensaje, setMensaje] = useState('');
   const [guardando, setGuardando] = useState(false);
 
@@ -436,6 +444,90 @@ export default function VentasPage() {
   }, [busqueda, productos]);
 
   const filtradosVisibles = useMemo(() => filtrados.slice(0, LIMITE_RESULTADOS), [filtrados]);
+
+  // ---- Vender por pedido (dic 2026) ----
+  // Si lo buscado no está en el POS, se busca en los computadores de la
+  // tienda (el mismo catálogo del buscador de Cotizaciones).
+  const buscandoPcs = filtrados.length === 0 && busqueda.trim().length >= 4;
+  useEffect(() => {
+    if (!buscandoPcs || catalogoPcs) return;
+    setCatalogoPcs([]);
+    fetch('/api/computadores')
+      .then((r) => r.json())
+      .then((d) => setCatalogoPcs(d.ok ? d.equipos || [] : []))
+      .catch(() => setCatalogoPcs([]));
+    fetch('/api/proveedores')
+      .then((r) => r.json())
+      .then((d) => { if (d.ok) setProveedoresPedido(d.proveedores || []); })
+      .catch(() => {});
+  }, [buscandoPcs, catalogoPcs]);
+
+  const pcsPorPedido = useMemo(() => {
+    if (!buscandoPcs || !catalogoPcs?.length) return [];
+    const compacto = (t) => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const qc = compacto(busqueda);
+    const palabras = busqueda.toLowerCase().split(/\s+/).filter(Boolean);
+    return catalogoPcs
+      .filter((e) => (qc.length >= 4 && compacto(e.ref).includes(qc)) ||
+        palabras.every((w) => `${e.nombre} ${e.ref}`.toLowerCase().includes(w)))
+      .slice(0, 6);
+  }, [buscandoPcs, catalogoPcs, busqueda]);
+
+  function abrirPedido(e) {
+    if (!turno) {
+      setError('Debes abrir un turno para vender.');
+      return;
+    }
+    const compu = proveedoresPedido.find((p) => /compuoriente/i.test(p.nombre));
+    setPedidoPc(e);
+    setErrorPedido('');
+    setFormPedido({ precio: String(e.precio || ''), costo: '', con_iva: null, proveedor_id: compu ? String(compu.id) : '', numero: '' });
+  }
+
+  async function confirmarPedido() {
+    const precio = Number(formPedido.precio) || 0;
+    const costo = Number(formPedido.costo) || 0;
+    if (!(precio > 0)) return setErrorPedido('Escribe el precio de venta.');
+    if (!(costo > 0)) return setErrorPedido('Escribe el costo (lo que te cobra el proveedor).');
+    if (!formPedido.proveedor_id) return setErrorPedido('Escoge el proveedor.');
+    if (formPedido.con_iva !== true && formPedido.con_iva !== false) return setErrorPedido('Indica si el precio lleva IVA (para crearlo en Alegra).');
+    setGuardandoPedido(true);
+    setErrorPedido('');
+    try {
+      const res = await fetch('/api/ventas/por-pedido', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ref: pedidoPc.ref,
+          nombre: pedidoPc.nombre,
+          caracteristicas: pedidoPc.caracteristicas,
+          precio_venta: precio,
+          precio_costo: costo,
+          con_iva: formPedido.con_iva,
+          proveedor_id: Number(formPedido.proveedor_id),
+          numero_factura: formPedido.numero,
+        }),
+      });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || 'No se pudo preparar el computador');
+      // A la factura de venta, con el precio escrito.
+      actualizarPestana(activa.id, (p) => ({
+        ...p,
+        carrito: [
+          ...p.carrito.filter((i) => i.producto_id !== d.productoId),
+          { producto_id: d.productoId, referencia: pedidoPc.ref, nombre: pedidoPc.nombre, cantidad: 1, precio_unitario: precio, descuento_porcentaje: 0 },
+        ],
+      }));
+      setPedidoPc(null);
+      setBusqueda('');
+      setError(d.aviso ? `Computador agregado. Ojo: ${d.aviso}` : '');
+      cargarTodo(); // trae el producto nuevo con su unidad en Principal
+    } catch (e) {
+      setErrorPedido(e.message);
+    } finally {
+      setGuardandoPedido(false);
+    }
+  }
 
   function stockPrincipalDe(producto_id) {
     const p = productos.find((x) => x.id === producto_id);
@@ -1034,6 +1126,22 @@ export default function VentasPage() {
               );
             })}
             {filtrados.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>Sin productos.</p>}
+            {pcsPorPedido.length > 0 && (
+              <div style={styles.pedidoCaja}>
+                <div style={styles.pedidoTitulo}>🖥️ Está en el catálogo de computadores de la tienda, no en tu inventario</div>
+                {pcsPorPedido.map((e) => (
+                  <div key={e.ref} style={styles.pedidoFila}>
+                    {e.foto ? <img src={`/api/computadores/foto?ruta=${encodeURIComponent(e.foto)}`} alt="" style={styles.pedidoFoto} /> : null}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: '13px' }}>{e.ref}</div>
+                      <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{e.nombre}</div>
+                      <div style={{ fontWeight: 700, marginTop: '2px' }}>{moneda(e.precio)}</div>
+                    </div>
+                    <button type="button" onClick={() => abrirPedido(e)} style={styles.btnPrimario}>Vender por pedido</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1259,6 +1367,75 @@ export default function VentasPage() {
         ))}
         <button type="button" onClick={agregarPestana} style={styles.pestanaAgregar} title="Nueva venta">+</button>
       </div>
+
+      {pedidoPc && (
+        <div style={styles.overlay} onMouseDown={() => !guardandoPedido && setPedidoPc(null)}>
+          <div style={{ ...styles.modal, width: '460px' }} onMouseDown={(e) => e.stopPropagation()}>
+            <h3 style={{ marginTop: 0 }}>Vender por pedido</h3>
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '12px' }}>
+              {pedidoPc.foto ? <img src={`/api/computadores/foto?ruta=${encodeURIComponent(pedidoPc.foto)}`} alt="" style={{ ...styles.pedidoFoto, width: '64px', height: '64px' }} /> : null}
+              <div>
+                <div style={{ fontWeight: 700 }}>{pedidoPc.ref}</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{pedidoPc.nombre}</div>
+              </div>
+            </div>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '12.5px', marginTop: 0 }}>
+              Se crea el producto (si no existe), se registra la compra al proveedor con el costo que escribas y queda en
+              esta factura de venta.
+            </p>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <label style={styles.labelCampo}>
+                Precio de venta
+                <input type="text" inputMode="numeric" value={verPesos(formPedido.precio)}
+                  onChange={(e) => setFormPedido({ ...formPedido, precio: soloDigitos(e.target.value) })} style={styles.inputCampo} />
+              </label>
+              <label style={styles.labelCampo}>
+                Costo *
+                <input type="text" inputMode="numeric" placeholder="$0" value={verPesos(formPedido.costo)} autoFocus
+                  onChange={(e) => setFormPedido({ ...formPedido, costo: soloDigitos(e.target.value) })} style={styles.inputCampo} />
+              </label>
+            </div>
+            {Number(formPedido.costo) > 0 && Number(formPedido.precio) > 0 && (
+              <p style={{ fontSize: '13px', margin: '0 0 8px', color: Number(formPedido.precio) > Number(formPedido.costo) ? 'var(--success, #15803d)' : 'var(--danger)' }}>
+                Ganancia: {moneda(Number(formPedido.precio) - Number(formPedido.costo))}
+                {' '}({Math.round(((Number(formPedido.precio) - Number(formPedido.costo)) / Number(formPedido.precio)) * 100)} %)
+              </p>
+            )}
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <label style={styles.labelCampo}>
+                Proveedor
+                <select value={formPedido.proveedor_id} onChange={(e) => setFormPedido({ ...formPedido, proveedor_id: e.target.value })} style={styles.inputCampo}>
+                  <option value="">Escoge…</option>
+                  {proveedoresPedido.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                </select>
+              </label>
+              <label style={styles.labelCampo}>
+                N.º factura del proveedor
+                <input type="text" placeholder="Opcional" value={formPedido.numero}
+                  onChange={(e) => setFormPedido({ ...formPedido, numero: e.target.value })} style={styles.inputCampo} />
+              </label>
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' }}>¿El precio lleva IVA? (para crearlo en Alegra)</div>
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
+              {[[true, 'Con IVA (19%)'], [false, 'Sin IVA']].map(([v, t]) => (
+                <button key={t} type="button" onClick={() => setFormPedido({ ...formPedido, con_iva: v })}
+                  style={{ ...styles.btnSecundarioModal, ...(formPedido.con_iva === v ? { borderColor: 'var(--teal)', background: 'var(--teal-light)', color: 'var(--teal-dark)', fontWeight: 700 } : {}) }}>
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            {errorPedido && <p style={{ color: 'var(--danger)' }}>{errorPedido}</p>}
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
+              <button onClick={confirmarPedido} disabled={guardandoPedido} style={styles.btnPrimario}>
+                {guardandoPedido ? 'Preparando...' : 'Agregar a la venta'}
+              </button>
+              <button onClick={() => setPedidoPc(null)} disabled={guardandoPedido} style={styles.btnSecundarioModal}>Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {mostrarAbrirTurno && (
         <div style={styles.overlay} onMouseDown={() => setMostrarAbrirTurno(false)}>
@@ -1694,6 +1871,10 @@ const styles = {
     padding: '4px 2px',
     whiteSpace: 'nowrap',
   },
+  pedidoCaja: { gridColumn: '1 / -1', background: '#fff', border: '1px dashed var(--teal)', borderRadius: 'var(--radius)', padding: '12px', marginTop: '8px' },
+  pedidoTitulo: { fontSize: '13px', fontWeight: 700, color: 'var(--teal-dark)', marginBottom: '8px' },
+  pedidoFila: { display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 0', borderTop: '1px solid var(--border)' },
+  pedidoFoto: { width: '52px', height: '52px', objectFit: 'contain', borderRadius: '8px', background: '#fff', border: '1px solid var(--border)', flex: 'none' },
   labelCampo: { display: 'block', fontSize: '12px', color: 'var(--text-secondary)', flex: 1, marginBottom: '8px' },
   inputCampo: {
     display: 'block',
